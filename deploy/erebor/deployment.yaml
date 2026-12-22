@@ -28,7 +28,7 @@ spec:
         fsGroup: 1000
       containers:
         - name: api
-          image: ghcr.io/rdeknijf/ad-feed-europe:2890cbb7372c2664fb2854ea944b0918f1a28a27
+          image: ghcr.io/rdeknijf/ad-feed-europe:9bfc08ffd8e2756431cfe569180b9c2017d96537
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8000
@@ -63,7 +63,7 @@ spec:
         # Polls EASA's Safety Publications Tool every 30 minutes. It writes to the
         # same SQLite file as the api.
         - name: worker
-          image: ghcr.io/rdeknijf/ad-feed-europe:2890cbb7372c2664fb2854ea944b0918f1a28a27
+          image: ghcr.io/rdeknijf/ad-feed-europe:9bfc08ffd8e2756431cfe569180b9c2017d96537
           imagePullPolicy: IfNotPresent
           command: [".venv/bin/easa-ad-api", "worker"]
           env:

@@ -26,7 +26,7 @@ uv run easa-ad-api fetch-pdfs --dry-run       # list PDF candidates, no requests
 uv run easa-ad-api reparse-pdfs               # re-parse stored PDF text, no requests
 ```
 
-The same `ingest-*` and `fetch-pdfs` commands without `--from-file` make live requests to EASA. Read "Load discipline" first.
+`ingest-tool` and `fetch-pdfs` (without `--dry-run`) make live requests to EASA. Read "Load discipline" first.
 
 Environment: `EASA_AD_DATA_DIR` (default `data`), `EASA_AD_DATABASE`, `EASA_AD_PRIVATE_DIR` (default `data/private`), `EASA_AD_STALE_HOURS` (default 6), `EASA_AD_REQUEST_DELAY` (default 2.5 seconds).
 
