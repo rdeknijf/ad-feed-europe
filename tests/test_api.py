@@ -61,12 +61,21 @@ def test_ad_detail(client: TestClient) -> None:
     data = client.get("/v1/ads/2026-0199").json()["data"]
     assert data["status"] == "active"
     assert data["official_documents"][0]["url"].startswith("https://www.easa.europa.eu/")
-    assert data["official_source_page"].startswith("https://www.easa.europa.eu/")
+    assert data["official_source_page"] == "https://ad.easa.europa.eu/ad/2026-0199"
     sup = data["supersedure"]
     assert [s["number"] for s in sup["supersedes"]] == ["2026-0086"]
     assert sup["superseded_by"] is None
     assert data["pdf_extract"]["applicability_header"].startswith('SZD-54-2 "Perkoz"')
     assert data["types"][0]["parse_confidence"] == "high"
+
+
+@pytest.mark.parametrize(
+    ("number", "page"),
+    [("2026-0245", "ad/2026-0245"), ("2026-0086", "ad/2026-0086"), ("26-120", "")],
+)
+def test_source_page_exists_in_the_tool(client: TestClient, number: str, page: str) -> None:
+    data = client.get(f"/v1/ads/{number}").json()["data"]
+    assert data["official_source_page"] == f"https://ad.easa.europa.eu/{page}"
 
 
 def test_superseded_chain(client: TestClient) -> None:
@@ -157,9 +166,8 @@ def test_atom_feed_per_type_and_emergency(client: TestClient, loaded: sqlite3.Co
     assert DISCLAIMER in text(feed, "subtitle")
     for entry in entries:
         assert DISCLAIMER in text(entry, "content")
-        assert (
-            child(entry, "link[@rel='alternate']").get("href", "").startswith("https://www.easa.europa.eu/")
-        )
+        href = child(entry, "link[@rel='alternate']").get("href", "")
+        assert href.startswith(("https://ad.easa.europa.eu/", "https://www.easa.europa.eu/"))
 
     loaded.execute(
         "INSERT INTO change_event (number, change_type, source, observed_at) VALUES"
@@ -174,8 +182,8 @@ def test_atom_feed_per_type_and_emergency(client: TestClient, loaded: sqlite3.Co
 
 def test_status_endpoint(client: TestClient) -> None:
     data = client.get("/v1/status").json()["data"]
-    assert set(data["sources"]) == {"interim", "archive", "csv", "pdfs"}
-    assert data["sources"]["interim"]["last_successful_sync"]
+    assert set(data["sources"]) == {"tool", "interim", "archive", "csv", "pdfs"}
+    assert data["sources"]["tool"]["last_successful_sync"]
     assert data["counts"]["publications"] > 100
     assert data["csv_reconciliation"]["csv_periods_loaded"] == [22]
     assert data["csv_reconciliation"]["alert"] is False
@@ -183,7 +191,7 @@ def test_status_endpoint(client: TestClient) -> None:
 
 def test_stale_flag_everywhere(client: TestClient, loaded: sqlite3.Connection) -> None:
     old = (datetime.now(UTC) - timedelta(hours=10)).replace(microsecond=0).isoformat()
-    loaded.execute("UPDATE sync_run SET started_at=? WHERE source='interim'", (old,))
+    loaded.execute("UPDATE sync_run SET started_at=? WHERE source='tool'", (old,))
     loaded.commit()
     meta = client.get("/v1/ads").json()["meta"]
     assert meta["stale"] is True
@@ -197,7 +205,7 @@ def test_stale_flag_everywhere(client: TestClient, loaded: sqlite3.Connection) -
 
 def test_fresh_page_has_no_stale_banner(client: TestClient, loaded: sqlite3.Connection) -> None:
     now = datetime.now(UTC).replace(microsecond=0).isoformat()
-    loaded.execute("UPDATE sync_run SET started_at=? WHERE source='interim'", (now,))
+    loaded.execute("UPDATE sync_run SET started_at=? WHERE source='tool'", (now,))
     loaded.commit()
     assert 'class="stale"' not in client.get("/").text
 

@@ -14,8 +14,8 @@ from typing import Any
 from easa_ad_api.numbers import classify, status_from_subject, superseded_by_reference
 from easa_ad_api.parsers import CsvPeriod, Record
 
-# Field priority when sources disagree: the interim page is the newest.
-SOURCE_PRIORITY = ("interim", "archive", "csv")
+# Field priority when sources disagree: the live tool first.
+SOURCE_PRIORITY = ("tool", "interim", "archive", "csv")
 EXPLICIT_STATUSES = ("superseded", "cancelled", "withdrawn", "not_adopted")
 
 
@@ -174,8 +174,9 @@ class Merged:
 def _merge_number(number: str, by_source: dict[str, dict[str, Any]], first_seen: str) -> Merged:
     ordered = [s for s in SOURCE_PRIORITY if s in by_source]
     primary = by_source[ordered[0]]
-    archive_class = by_source["archive"]["pub_class"] if "archive" in by_source else None
-    info = classify(number, archive_class)
+    # The archive and the tool state the class; the other sources leave it to the number shape.
+    listed_class = next((by_source[s]["pub_class"] for s in ("archive", "tool") if s in by_source), None)
+    info = classify(number, listed_class)
 
     status, status_source, raw_ref, resolved = "active", None, None, None
     for source in ordered:
@@ -199,7 +200,7 @@ def _merge_number(number: str, by_source: dict[str, dict[str, Any]], first_seen:
         "base_number": info.base_number,
         "revision": info.revision,
         "class": info.pub_class,
-        "issuer": primary["issuer"] if ordered[0] == "interim" else info.issuer,
+        "issuer": primary["issuer"] if ordered[0] in ("tool", "interim") else info.issuer,
         "emergency": int(info.emergency or info.pub_class == "EAD"),
         "issue_date": primary["issue_date"] or first("issue_date"),
         "issue_date_uncertain": int(bool(primary["issue_date_uncertain"])),
@@ -288,7 +289,7 @@ def rebuild(conn: sqlite3.Connection, now: str, *, source: str, baseline: bool) 
 
     A baseline load (first archive import) logs 'imported' events, which feeds skip.
     Field changes are logged only when the primary source stays the same, so a switch
-    from archive to interim wording does not look like an edit.
+    from archive to tool wording does not look like an edit.
     """
     by_number: dict[str, dict[str, dict[str, Any]]] = {}
     first_seen: dict[str, str] = {}

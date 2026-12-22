@@ -2,7 +2,7 @@
 
 [![ci](https://github.com/rdeknijf/ad-feed-europe/actions/workflows/ci.yml/badge.svg)](https://github.com/rdeknijf/ad-feed-europe/actions/workflows/ci.yml)
 
-A free, unofficial JSON API and Atom feeds over the airworthiness directives (ADs) that EASA publishes. While EASA's Safety Publications Tool is unavailable, EASA lists new ADs in an HTML table on an interim page. This service turns that table, the frozen AD archive and EASA's biweekly CSV lists into one searchable API with change feeds per aircraft type.
+A free, unofficial JSON API and Atom feeds over the airworthiness directives (ADs) that EASA publishes. EASA lists them in its [Safety Publications Tool](https://ad.easa.europa.eu/), an HTML list with 20 rows per page. This service turns that list into one searchable API with change feeds per aircraft type.
 
 Live at **<https://adfeed.deknijf.com>**. API docs at [`/docs`](https://adfeed.deknijf.com/docs).
 
@@ -78,16 +78,16 @@ You do not need an API key or an account. All responses are JSON. Every response
 
 ## Data source
 
-The data comes from three public EASA pages: the [Safety Publications interim page](https://www.easa.europa.eu/en/domains/aircraft-products/airworthiness-directives-ad/safety-publications-tool-interim-solution), the [AD archive](https://www.easa.europa.eu/en/domains/aircraft-products/airworthiness-directives-ad/archive-airworthiness-directives) and the biweekly CSV lists linked from the interim page. It adds selected header fields from EASA's AD PDFs. EASA's [copyright notice](https://www.easa.europa.eu/en/copyright-disclaimer) applies to EASA's content.
+The data comes from the public list of EASA's [Safety Publications Tool](https://ad.easa.europa.eu/). Older rows come from the archive, interim and CSV lists that EASA published on its website while that tool was offline in 2026. The service adds selected header fields from EASA's AD PDFs. EASA's [copyright notice](https://www.easa.europa.eu/en/copyright-disclaimer) and the tool's [terms](https://ad.easa.europa.eu/disclaimer) apply to EASA's content.
 
-- Every record links to the EASA page that lists it, and to the official EASA document where EASA lists one.
+- Every record links to EASA's tool, and to the official EASA document where EASA lists one.
 - The service links to EASA's PDF files. It does not store or serve copies. The worker downloads each new EASA AD PDF into a temporary file, extracts the text and deletes the file. It fetches a PDF again only when its document URL changes or an extraction failed. It keeps the extracted text private. From the header it publishes only the dates, the supersedure and revision references, the foreign AD reference and at most 300 characters of applicability text.
 - The service gives no applicability verdicts and does no serial number or part number matching.
 - There is no warranty. The data can be incomplete, wrong or late. To report an error or to ask for a removal, [open an issue](https://github.com/rdeknijf/ad-feed-europe/issues).
 
 ## How it works
 
-A worker polls the interim page every 30 minutes, the archive weekly and each new biweekly CSV once, with a fixed User-Agent and at least 2.5 seconds between requests. Parsers turn each source into records, and SQLite keeps one row per number per source with a content hash. After each sync the service merges the sources into one publication per number (interim first, then archive, then CSV), derives the status from subject signals and PDF headers, and writes a change event when the status, effective date, issue date or subject changes, or when a document is added. FastAPI serves the JSON API, the Atom feeds and two server-rendered pages.
+A worker polls the tool every 30 minutes, from the newest page back to the first page without news, with a fixed User-Agent and at least 2.5 seconds between requests. Parsers turn each source into records, and SQLite keeps one row per number per source with a content hash. After each sync the service merges the sources into one publication per number (the tool first, then the interim page, the archive and the CSV lists), derives the status from subject signals and PDF headers, and writes a change event when the status, effective date, issue date or subject changes, or when a document is added. FastAPI serves the JSON API, the Atom feeds and two server-rendered pages.
 
 ## Local development
 
@@ -99,12 +99,11 @@ uv run prek install                # git hooks: ruff, ty, pytest
 uv run pytest                      # network is blocked in tests
 
 # Load data and serve on http://127.0.0.1:8602/
-uv run easa-ad-api ingest-archive  # one live request to EASA
-uv run easa-ad-api ingest-interim  # one live request to EASA
+uv run easa-ad-api ingest-tool     # live: up to 50 requests to EASA on an empty database
 uv run easa-ad-api serve --port 8602
 ```
 
-Each `ingest-*` command also takes `--from-file` to load a saved copy of a page without a request. Please keep live requests to EASA few.
+`ingest-archive`, `ingest-interim` and `ingest-csv` load saved copies of the lists that EASA has withdrawn (`--from-file`), without a request. Please keep live requests to EASA few.
 
 `docker-compose.yml` is the live setup (Traefik labels and an external `proxy` network). Adapt it for a local container run.
 

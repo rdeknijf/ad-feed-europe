@@ -12,7 +12,7 @@ from urllib.parse import urljoin
 
 from lxml import html
 
-from easa_ad_api.config import EASA_BASE
+from easa_ad_api.config import EASA_BASE, EASA_TOOL_URL
 from easa_ad_api.numbers import INTERIM_ISSUERS, classify, normalize_number
 
 PLACEHOLDER_YEAR = 1980
@@ -249,6 +249,73 @@ def _types_raw(types: list[TypeEntry]) -> str:
     for t in types:
         parts.append(t.type_name + (": " + ", ".join(t.models) if t.models else ""))
     return "; ".join(parts)
+
+
+TOOL_HEADER = [
+    "Number",
+    "Issued by",
+    "Issue date",
+    "Subject",
+    "Approval Holder / Type Designation",
+    "Effective date",
+    "Attachment",
+]
+
+
+def parse_tool(page: str) -> list[Record]:
+    """Read one list page of the Safety Publications Tool (20 rows, newest issue date first)."""
+    doc = html.document_fromstring(page)
+    tables = doc.xpath('//table[contains(concat(" ", @class, " "), " ad-list ")]')
+    if len(tables) != 1:
+        raise SourceFormatError(f"tool page: expected one ad-list table, found {len(tables)}")
+    header = [_clean(th.text_content()) for th in tables[0].xpath(".//tr/th")]
+    if header != TOOL_HEADER:
+        raise SourceFormatError(f"tool page: unexpected header {header}")
+    records = []
+    for tr in tables[0].xpath(".//tr[td]"):
+        tds = tr.xpath("./td")
+        if len(tds) != len(TOOL_HEADER):
+            raise SourceFormatError(f"tool page: row with {len(tds)} cells")
+        number = normalize_number(tds[0].text_content())
+        if not number:
+            raise SourceFormatError("tool page: row without a number")
+        issued_by = "".join(tds[1].xpath(".//img/@alt")).strip().upper()
+        for link in tds[3].xpath('.//a[@href="#"]'):
+            link.drop_tree()  # "send comment" mail link of a proposed AD
+        subject, class_hint = _subject_cell(tds[3])
+        info = classify(number, class_hint if class_hint in ("AD", "EAD", "PAD", "ADR") else None)
+        holders, types = parse_holder_cell(tds[4])
+        docs = []
+        for li in tds[6].xpath(".//li"):
+            kind = "zip" if "file_zip" in li.get("class", "") else "pdf"
+            for a in li.xpath(".//a[@href]"):
+                docs.append(
+                    Document(
+                        urljoin(EASA_TOOL_URL, a.get("href").strip()),
+                        f"{kind.upper()} ({_clean(a.text_content())})",
+                        kind,
+                    )
+                )
+        docs.sort(key=lambda d: d.kind != "pdf")
+        records.append(
+            Record(
+                number=number,
+                source="tool",
+                pub_class=info.pub_class,
+                issuer=INTERIM_ISSUERS.get(issued_by, info.issuer),
+                issue_date=parse_iso_date(tds[2].text_content()),
+                issue_date_uncertain=False,
+                effective_date=parse_iso_date(tds[5].text_content()),
+                subject=subject,
+                holders=holders,
+                types_raw=_types_raw(types),
+                types=types,
+                documents=docs,
+            )
+        )
+    if not records:
+        raise SourceFormatError("tool page: table is empty")
+    return records
 
 
 def parse_interim(page: str) -> tuple[list[Record], list[CsvPeriod]]:

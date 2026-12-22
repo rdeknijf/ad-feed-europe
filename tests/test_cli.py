@@ -40,33 +40,41 @@ def test_ingest_from_files(
 def test_live_commands_use_fetcher(runner: CliRunner, env: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[str] = []
     ok = ingest.IngestResult("x", 1, 1, 0, 0)
-    monkeypatch.setattr(ingest, "fetch_archive", lambda conn, f, raw: calls.append("archive") or ok)
-    monkeypatch.setattr(ingest, "fetch_interim", lambda conn, f, raw: calls.append("interim") or ok)
-    monkeypatch.setattr(ingest, "fetch_csv", lambda conn, f, p, u, raw: calls.append(f"csv{p}") or ok)
-    monkeypatch.setattr(ingest, "fetch_pdfs", lambda conn, f, d, c: calls.append("pdfs") or ok)
-    assert runner.invoke(cli.main, ["ingest-archive"]).exit_code == 0
-    assert runner.invoke(cli.main, ["ingest-interim"]).exit_code == 0
-    result = runner.invoke(cli.main, ["ingest-csv"])
-    assert "no CSV period" in result.output
-    conn = store.connect(env)
-    conn.execute(
-        "INSERT INTO csv_period VALUES (22, '2026-10-12', '2026-10-25', 'https://x.invalid/c', 'n', NULL)"
+    monkeypatch.setattr(
+        ingest, "fetch_tool", lambda conn, f, raw, *, min_pages: calls.append(f"tool{min_pages}") or ok
     )
-    conn.commit()
-    conn.close()
-    assert runner.invoke(cli.main, ["ingest-csv"]).exit_code == 0
-    assert runner.invoke(cli.main, ["ingest-csv", "--period", "22"]).exit_code == 0
+    monkeypatch.setattr(ingest, "fetch_pdfs", lambda conn, f, d, c: calls.append("pdfs") or ok)
+    assert runner.invoke(cli.main, ["ingest-tool", "--min-pages", "3"]).exit_code == 0
     assert runner.invoke(cli.main, ["fetch-pdfs"]).exit_code == 0
-    assert calls == ["archive", "interim", "csv22", "csv22", "pdfs"]
+    assert calls == ["tool3", "pdfs"]
+
+
+@pytest.mark.parametrize("command", ["ingest-archive", "ingest-interim", "ingest-csv"])
+def test_withdrawn_sources_need_a_file(runner: CliRunner, env: Path, command: str) -> None:
+    result = runner.invoke(cli.main, [command, "--period", "22"] if command == "ingest-csv" else [command])
+    assert "--from-file" in result.output
+    assert result.exit_code == 2
+
+
+def test_synced_today(env: Path) -> None:
+    conn = store.connect(env)
+    assert not cli._synced_today(conn)
+    now = datetime.now(UTC)
+    for started, ok, expected in ((now - timedelta(days=1), 1, False), (now, 0, False), (now, 1, True)):
+        conn.execute(
+            "INSERT INTO sync_run (source, started_at, ok) VALUES ('tool', ?, ?)", (started.isoformat(), ok)
+        )
+        assert cli._synced_today(conn) is expected
+    conn.close()
 
 
 def test_due(env: Path) -> None:
     conn = store.connect(env)
-    assert cli._due(conn, "interim", timedelta(minutes=30))
+    assert cli._due(conn, "tool", timedelta(minutes=30))
     recent = datetime.now(UTC).isoformat()
-    conn.execute("INSERT INTO sync_run (source, started_at) VALUES ('interim', ?)", (recent,))
-    assert not cli._due(conn, "interim", timedelta(minutes=30))
-    assert cli._due(conn, "interim", timedelta(0))
+    conn.execute("INSERT INTO sync_run (source, started_at) VALUES ('tool', ?)", (recent,))
+    assert not cli._due(conn, "tool", timedelta(minutes=30))
+    assert cli._due(conn, "tool", timedelta(0))
     conn.close()
 
 

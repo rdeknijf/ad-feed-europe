@@ -14,25 +14,20 @@ REPO_URL = "https://github.com/rdeknijf/ad-feed-europe"
 USER_AGENT = f"ADFeedEurope/1.0 (+{SITE_URL}/terms)"
 
 EASA_BASE = "https://www.easa.europa.eu"
-INTERIM_URL = (
-    f"{EASA_BASE}/en/domains/aircraft-products/airworthiness-directives-ad/"
-    "safety-publications-tool-interim-solution"
-)
-ARCHIVE_URL = (
-    f"{EASA_BASE}/en/domains/aircraft-products/airworthiness-directives-ad/archive-airworthiness-directives"
-)
 EASA_TOOL_URL = "https://ad.easa.europa.eu/"
 EASA_FAQ_URL = f"{EASA_BASE}/en/the-agency/faqs/safety-publications-sp-tool"
 EASA_COPYRIGHT_URL = f"{EASA_BASE}/en/copyright-disclaimer"
 
-SOURCE_NAME = "EASA, Safety Publications interim page, AD archive page and biweekly CSV lists"
+SOURCE_NAME = "EASA Safety Publications Tool"
 
 UNOFFICIAL_NOTICE = "Unofficial mirror of data that EASA publishes. Not affiliated with or endorsed by EASA."
 DISCLAIMER = (
     "Not a source for airworthiness compliance. Always confirm against the official EASA publication."
 )
 
-SOURCES = ("interim", "archive", "csv", "pdfs")
+# "tool" is the live source. The others are history: EASA published them while its tool was
+# offline (November 2026), and their rows stay in the database.
+SOURCES = ("tool", "interim", "archive", "csv", "pdfs")
 
 
 @dataclass(frozen=True)

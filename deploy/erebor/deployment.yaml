@@ -60,8 +60,8 @@ spec:
               memory: 96Mi
             limits:
               memory: 256Mi
-        # Polls EASA: interim page every 30 minutes, archive weekly, each new
-        # biweekly CSV once. It writes to the same SQLite file as the api.
+        # Polls EASA's Safety Publications Tool every 30 minutes. It writes to the
+        # same SQLite file as the api.
         - name: worker
           image: ghcr.io/rdeknijf/ad-feed-europe:2890cbb7372c2664fb2854ea944b0918f1a28a27
           imagePullPolicy: IfNotPresent
@@ -79,7 +79,6 @@ spec:
               cpu: 25m
               memory: 96Mi
             limits:
-              # The weekly archive parse holds the whole page in memory.
               memory: 512Mi
       volumes:
         - name: data

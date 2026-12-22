@@ -5,12 +5,12 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from urllib.parse import quote
 
-from easa_ad_api.config import ARCHIVE_URL, INTERIM_URL, SOURCES
+from easa_ad_api.config import EASA_TOOL_URL, SOURCES
 from easa_ad_api.numbers import ISSUER_NAMES, normalize_issuer
 from easa_ad_api.store import key
 
-SOURCE_PAGES = {"interim": INTERIM_URL, "archive": ARCHIVE_URL, "csv": INTERIM_URL}
 STATUS_BASIS = {
     "active": "No supersedure, cancellation, withdrawal or revision signal seen in EASA's published data.",
     "proposed": "Proposed AD (PAD): published for consultation, not an AD.",
@@ -46,25 +46,25 @@ def freshness(conn: sqlite3.Connection, stale_after_hours: float, now: datetime 
             "last_attempt_ok": bool(last["ok"]) if last else None,
             "last_error": None if (last is None or last["ok"]) else last["message"],
         }
-    interim = sources["interim"]["last_successful_sync"]
+    synced = sources["tool"]["last_successful_sync"]
     threshold = timedelta(hours=stale_after_hours)
-    if interim is None:
+    if synced is None:
         return Freshness(
             None,
             True,
-            "The EASA interim page has never been synced. The data may be incomplete.",
+            "The EASA Safety Publications Tool has never been synced. The data may be incomplete.",
             sources,
         )
-    age = now - datetime.fromisoformat(interim)
+    age = now - datetime.fromisoformat(synced)
     stale = age > threshold
     warning = None
     if stale:
         hours = age.total_seconds() / 3600
         warning = (
-            f"Stale data: the last successful sync of the EASA interim page was {hours:.1f} hours ago"
-            f" ({interim}), more than the {stale_after_hours:g} hour limit. Newer ADs may be missing."
+            f"Stale data: the last successful sync of EASA's tool was {hours:.1f} hours ago"
+            f" ({synced}), more than the {stale_after_hours:g} hour limit. Newer ADs may be missing."
         )
-    return Freshness(interim, stale, warning, sources)
+    return Freshness(synced, stale, warning, sources)
 
 
 def _like(value: str) -> str:
@@ -148,6 +148,18 @@ def _documents(conn: sqlite3.Connection, number: str) -> list[dict[str, Any]]:
     ]
 
 
+def _source_page(row: sqlite3.Row, sources: list[str]) -> str:
+    """The tool's own page for a publication, or its list when that page may not exist.
+
+    The tool drops the old number after a revision and proposed ADs after they close. It
+    answers 500 for those, and for numbers that only the interim page or a CSV listed.
+    """
+    kept = "archive" in sources and row["status"] != "revised" and row["class"] != "PAD"
+    if "tool" in sources or kept:
+        return f"{EASA_TOOL_URL}ad/{quote(row['number'], safe='')}"
+    return EASA_TOOL_URL
+
+
 def publication_json(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
     number = row["number"]
     sources = json.loads(row["sources"])
@@ -170,7 +182,7 @@ def publication_json(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, An
         "superseded_by": row["superseded_by"],
         "superseded_by_text": row["superseded_by_raw"],
         "official_documents": _documents(conn, number),
-        "official_source_page": SOURCE_PAGES[row["primary_source"]],
+        "official_source_page": _source_page(row, sources),
         "listed_on": sources,
         "first_seen": row["first_seen"],
         "updated_at": row["updated_at"],

@@ -15,7 +15,7 @@
 </div>
 {% if status.stale %}
 <div class="stale" role="alert">
-  <div class="wrap"><div><b>Stale data</b> {% if status.as_of %}The last successful sync of the EASA interim page was at {{ status.as_of | when }}, more than {{ stale_hours | round(1) | replace(".0", "") }} hours ago.{% else %}This server has no successful sync of the EASA interim page yet.{% endif %} Newer ADs may be missing.</div></div>
+  <div class="wrap"><div><b>Stale data</b> {% if status.as_of %}The last successful sync of EASA's tool was at {{ status.as_of | when }}, more than {{ stale_hours | round(1) | replace(".0", "") }} hours ago.{% else %}This server has no successful sync of EASA's tool yet.{% endif %} Newer ADs may be missing.</div></div>
 </div>
 {% endif %}
 {% block main %}{% endblock %}
@@ -29,10 +29,8 @@
     <div>
       <h3>Official EASA sources</h3>
       <ul>
-        <li><a href="{{ interim_url }}">Safety Publications interim page</a></li>
-        <li><a href="{{ archive_url }}">AD archive (until 27 October 2026)</a></li>
         <li><a href="{{ tool_url }}">Safety Publications Tool</a></li>
-        <li><a href="{{ interim_url }}#group-get-notified">EASA email alerts (free)</a></li>
+        <li><a href="{{ tool_url }}">EASA email alerts (free, log in to the tool)</a></li>
         <li><a href="{{ faq_url }}">EASA FAQ on the tool</a></li>
       </ul>
     </div>

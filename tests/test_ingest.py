@@ -5,8 +5,10 @@ from pathlib import Path
 import httpx
 import pytest
 
-from easa_ad_api import ingest
-from easa_ad_api.config import ARCHIVE_URL, INTERIM_URL, USER_AGENT
+from easa_ad_api import ingest, parsers, store
+from easa_ad_api.config import USER_AGENT
+
+ToolFetcher = Callable[..., ingest.Fetcher]
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -48,36 +50,61 @@ def test_fetcher_raises_on_server_error() -> None:
         fetcher.get("https://www.easa.europa.eu/x")
 
 
-def test_live_entry_points_with_mock_transport(
-    conn: sqlite3.Connection,
-    tmp_path: Path,
-    archive_page: str,
-    interim_page: str,
-    csv_text: str,
-    zip_csv: Callable[[str], bytes],
+def _known(conn: sqlite3.Connection, page: str) -> None:
+    """Store the rows of one list page as rows that an earlier poll saw."""
+    records = parsers.parse_tool(page)
+    store.upsert_source_records(conn, "tool", records, "2026-12-15T00:00:00+00:00", full_snapshot=False)
+
+
+def test_fetch_tool_stops_at_the_first_page_without_news(
+    conn: sqlite3.Connection, tmp_path: Path, tool_pages: list[str], tool_fetcher: ToolFetcher
 ) -> None:
-    pages = {ARCHIVE_URL: archive_page.encode(), INTERIM_URL: interim_page.encode()}
+    _known(conn, tool_pages[1])
+    seen: list[str] = []
+    result = ingest.fetch_tool(conn, tool_fetcher([*tool_pages, tool_pages[1]], seen), tmp_path / "raw")
+    assert seen == ["/", "/page-2"]
+    assert (result.rows, result.new) == (7, 4)
+    assert sorted(p.name for p in (tmp_path / "raw").iterdir()) == ["tool-1.html", "tool-2.html"]
+    # Nothing new: one request, unless the caller asks for more pages.
+    for min_pages, paths in ((1, ["/"]), (3, ["/", "/page-2", "/page-3"])):
+        seen.clear()
+        again = ingest.fetch_tool(conn, tool_fetcher([*tool_pages, tool_pages[1]], seen), min_pages=min_pages)
+        assert seen == paths
+        assert (again.new, again.changed) == (0, 0)
 
-    def handler(request: httpx.Request) -> httpx.Response:
-        url = str(request.url)
-        if url in pages:
-            return httpx.Response(200, content=pages[url])
-        if url == "https://www.easa.europa.eu/en/downloads/144341/en":
-            return httpx.Response(200, content=zip_csv(csv_text))
-        return httpx.Response(404)
 
-    fetcher = make_fetcher(handler, [])
-    raw = tmp_path / "raw"
-    assert ingest.fetch_archive(conn, fetcher, raw).rows == 44
-    assert ingest.fetch_interim(conn, fetcher, raw).rows == 67
-    period = ingest.next_csv_period(conn)
-    assert period is not None
-    assert period["period"] == 22
-    assert ingest.fetch_csv(conn, fetcher, period["period"], period["csv_url"], raw).rows == 20
-    following = ingest.next_csv_period(conn)
-    assert following is not None
-    assert following["period"] == 21
-    assert sorted(p.name for p in raw.iterdir()) == ["archive.html", "biweekly-22.zip", "interim.html"]
+def test_fetch_tool_follows_a_changed_row(
+    conn: sqlite3.Connection, tool_pages: list[str], tool_fetcher: ToolFetcher
+) -> None:
+    for page in tool_pages:
+        _known(conn, page)
+    changed = tool_pages[0].replace("2027-01-05", "2027-01-19")
+    assert changed != tool_pages[0]
+    seen: list[str] = []
+    assert ingest.fetch_tool(conn, tool_fetcher([changed, tool_pages[1]], seen)).changed == 1
+    assert seen == ["/", "/page-2"]
+
+
+def test_fetch_tool_failure_stores_nothing_and_is_recorded(
+    conn: sqlite3.Connection, tool_pages: list[str], tool_fetcher: ToolFetcher
+) -> None:
+    """A stored first page would hide the rows of the failed page from every later run."""
+    with pytest.raises(httpx.HTTPStatusError):
+        ingest.fetch_tool(conn, tool_fetcher(tool_pages[:1]))
+    assert conn.execute("SELECT count(*) FROM source_record").fetchone()[0] == 0
+    run = conn.execute("SELECT ok, message FROM sync_run WHERE source='tool'").fetchone()
+    assert run["ok"] == 0
+    assert "500" in run["message"]
+
+
+def test_fetch_tool_reports_the_page_limit(
+    conn: sqlite3.Connection,
+    tool_pages: list[str],
+    tool_fetcher: ToolFetcher,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(ingest, "TOOL_MAX_PAGES", 2)
+    assert "page limit reached" in ingest.fetch_tool(conn, tool_fetcher(tool_pages)).message
 
 
 def test_pdf_candidates_and_fetch(
@@ -90,6 +117,7 @@ def test_pdf_candidates_and_fetch(
     assert "2026-0213" in numbers
     assert all(not n.startswith(("US-", "CF-", "BR-", "26-")) for n in numbers)
     assert "2026-0203" in numbers
+    assert "2026-0245" in numbers
     assert len(ingest.pdf_candidates(loaded, include_archive=True)) > len(candidates)
 
     text = (FIXTURES / "pdf-text" / "2026-0199.txt").read_text()

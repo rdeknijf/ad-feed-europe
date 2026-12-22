@@ -44,46 +44,33 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
 
+@main.command("ingest-tool")
+@click.option("--min-pages", default=1, show_default=True, help="Read at least this many list pages.")
+def ingest_tool_cmd(min_pages: int) -> None:
+    """Read EASA's tool from the newest page back to the first page without news. Live requests."""
+    _echo(ingest.fetch_tool(_conn(), _fetcher(), _raw_dir(), min_pages=min_pages))
+
+
 @main.command("ingest-archive")
-@click.option("--from-file", type=click.Path(exists=True, path_type=Path), help="Saved archive page.")
-def ingest_archive_cmd(from_file: Path | None) -> None:
-    """Load the frozen archive page (Drupal settings JSON). One 8.4 MB request when live."""
-    conn = _conn()
-    if from_file:
-        _echo(ingest.ingest_archive(conn, from_file.read_text(), f"file:{from_file}", _file_time(from_file)))
-    else:
-        _echo(ingest.fetch_archive(conn, _fetcher(), _raw_dir()))
+@click.option("--from-file", type=click.Path(exists=True, path_type=Path), required=True)
+def ingest_archive_cmd(from_file: Path) -> None:
+    """Load a saved copy of the archive page, which EASA withdrew in November 2026."""
+    _echo(ingest.ingest_archive(_conn(), from_file.read_text(), f"file:{from_file}", _file_time(from_file)))
 
 
 @main.command("ingest-interim")
-@click.option("--from-file", type=click.Path(exists=True, path_type=Path), help="Saved interim page.")
-def ingest_interim_cmd(from_file: Path | None) -> None:
-    """Load the interim HTML table and diff it by number and content hash."""
-    conn = _conn()
-    if from_file:
-        _echo(ingest.ingest_interim(conn, from_file.read_text(), f"file:{from_file}", _file_time(from_file)))
-    else:
-        _echo(ingest.fetch_interim(conn, _fetcher(), _raw_dir()))
+@click.option("--from-file", type=click.Path(exists=True, path_type=Path), required=True)
+def ingest_interim_cmd(from_file: Path) -> None:
+    """Load a saved copy of the interim page, which EASA withdrew in November 2026."""
+    _echo(ingest.ingest_interim(_conn(), from_file.read_text(), f"file:{from_file}", _file_time(from_file)))
 
 
 @main.command("ingest-csv")
-@click.option("--period", type=int, help="Biweekly period number. Default: newest not yet loaded.")
-@click.option("--from-file", type=click.Path(exists=True, path_type=Path), help="Saved CSV zip.")
-def ingest_csv_cmd(period: int | None, from_file: Path | None) -> None:
-    """Load a biweekly CSV zip and report numbers that the interim table lacks."""
-    conn = _conn()
-    if from_file:
-        if period is None:
-            raise click.UsageError("--period is required with --from-file")
-        _echo(ingest.ingest_csv(conn, from_file.read_bytes(), period, f"file:{from_file}"))
-        return
-    if period is None:
-        row = ingest.next_csv_period(conn)
-    else:
-        row = conn.execute("SELECT * FROM csv_period WHERE period=?", (period,)).fetchone()
-    if row is None:
-        raise click.ClickException("no CSV period to load; run ingest-interim first")
-    _echo(ingest.fetch_csv(conn, _fetcher(), row["period"], row["csv_url"], _raw_dir()))
+@click.option("--period", type=int, required=True, help="Biweekly period number.")
+@click.option("--from-file", type=click.Path(exists=True, path_type=Path), required=True)
+def ingest_csv_cmd(period: int, from_file: Path) -> None:
+    """Load a saved biweekly CSV zip and report numbers that the interim table lacks."""
+    _echo(ingest.ingest_csv(_conn(), from_file.read_bytes(), period, f"file:{from_file}"))
 
 
 @main.command("fetch-pdfs")
@@ -125,10 +112,19 @@ def _due(conn: sqlite3.Connection, source: str, every: timedelta) -> bool:
     return datetime.fromisoformat(row["t"]) + every <= datetime.now(UTC)
 
 
+def _synced_today(conn: sqlite3.Connection) -> bool:
+    today = datetime.now(UTC).date().isoformat()
+    row = conn.execute("SELECT 1 FROM sync_run WHERE source='tool' AND ok=1 AND started_at >= ?", (today,))
+    return row.fetchone() is not None
+
+
 @main.command()
 @click.option("--pdf-limit", default=10, show_default=True)
 def worker(pdf_limit: int) -> None:
-    """Scheduled polling: interim every 30 minutes, archive weekly, new CSV when listed.
+    """Scheduled polling of EASA's tool every 30 minutes.
+
+    The first run of a day reads at least 5 pages (100 publications), which picks up
+    changes to recent rows below the first page.
 
     Stops all live calls for 6 hours after HTTP 403 or 429.
     """
@@ -137,16 +133,12 @@ def worker(pdf_limit: int) -> None:
     log = logging.getLogger("worker")
     while True:
         try:
-            if _due(conn, "interim", timedelta(minutes=30)):
-                ingest.fetch_interim(conn, fetcher, _raw_dir())
+            if _due(conn, "tool", timedelta(minutes=30)):
+                min_pages = 1 if _synced_today(conn) else 5
+                ingest.fetch_tool(conn, fetcher, _raw_dir(), min_pages=min_pages)
                 candidates = ingest.pdf_candidates(conn)[:pdf_limit]
                 if candidates:
                     ingest.fetch_pdfs(conn, fetcher, get_settings().private_dir, candidates)
-            if _due(conn, "archive", timedelta(days=7)):
-                ingest.fetch_archive(conn, fetcher, _raw_dir())
-            row = ingest.next_csv_period(conn)
-            if row is not None:
-                ingest.fetch_csv(conn, fetcher, row["period"], row["csv_url"], _raw_dir())
         except ingest.BlockedError:
             log.exception("blocked by source; pausing live calls for 6 hours")
             time.sleep(6 * 3600)

@@ -18,12 +18,10 @@ from jinja2 import Environment, PackageLoader, select_autoescape
 from easa_ad_api import queries, store
 from easa_ad_api.config import (
     APP_TITLE,
-    ARCHIVE_URL,
     DISCLAIMER,
     EASA_COPYRIGHT_URL,
     EASA_FAQ_URL,
     EASA_TOOL_URL,
-    INTERIM_URL,
     REPO_URL,
     SOURCE_NAME,
     UNOFFICIAL_NOTICE,
@@ -34,12 +32,11 @@ DESCRIPTION = f"""
 **{UNOFFICIAL_NOTICE}** **{DISCLAIMER}**
 
 Free JSON API and Atom feeds over the airworthiness directive (AD) list that EASA publishes
-on its interim page, its AD archive page and its biweekly CSV lists. EASA set these up while
-its Safety Publications Tool was unavailable (November 2026). No keys, no accounts.
+in its Safety Publications Tool. No keys, no accounts.
 
 Every record links to the EASA page that lists it, and to the official EASA document where EASA
 lists one. EASA's PDF files are never kept or served here. Every JSON response carries the time
-of the last successful interim sync and a stale flag; `/v1/status` gives the time per source.
+of the last successful sync and a stale flag; `/v1/status` gives the time per source.
 See [/terms](/terms).
 """
 
@@ -305,7 +302,7 @@ def status(conn: Conn) -> dict[str, Any]:
         "stale": fresh.stale,
         "stale_warning": fresh.stale_warning,
         "sources": fresh.sources,
-        "source_pages": {"interim": INTERIM_URL, "archive": ARCHIVE_URL, "easa_tool": EASA_TOOL_URL},
+        "source_pages": {"easa_tool": EASA_TOOL_URL},
         "counts": queries.counts(conn),
         "csv_reconciliation": queries.reconciliation(conn),
     }
@@ -324,8 +321,6 @@ def _page_context(request: Request, conn: sqlite3.Connection) -> dict[str, Any]:
         "disclaimer": DISCLAIMER,
         "meta": meta(conn),
         "status": queries.freshness(conn, get_settings().stale_after_hours),
-        "interim_url": INTERIM_URL,
-        "archive_url": ARCHIVE_URL,
         "tool_url": EASA_TOOL_URL,
         "faq_url": EASA_FAQ_URL,
         "copyright_url": EASA_COPYRIGHT_URL,

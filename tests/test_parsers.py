@@ -13,6 +13,7 @@ from easa_ad_api.parsers import (
     parse_csv_zip,
     parse_holder_cell,
     parse_interim,
+    parse_tool,
     parse_us_date,
     split_archive_types,
 )
@@ -196,3 +197,47 @@ def _zip_without_csv() -> bytes:
 def test_record_json_roundtrip(interim_page: str) -> None:
     record = parse_interim(interim_page)[0][0]
     assert json.loads(json.dumps(record.as_json()))["number"] == record.number
+
+
+def test_tool_rows(tool_pages: list[str]) -> None:
+    rows = {r.number: r for page in tool_pages for r in parse_tool(page)}
+    assert len(rows) == 7
+    ad = rows["2026-0245"]
+    assert (ad.pub_class, ad.issuer, ad.issue_date, ad.effective_date) == (
+        "AD",
+        "EASA",
+        "2026-12-22",
+        "2027-01-05",
+    )
+    assert ad.subject == "Powerplant – Engine Mounts – Inspection"
+    assert ad.holders == ["AIRBUS S.A.S."]
+    # The tool lists the zip first; readers want the PDF.
+    assert [d.kind for d in ad.documents] == ["pdf", "zip"]
+    assert ad.documents[0].url.startswith("https://ad.easa.europa.eu/blob/")
+    proposed = rows["26-159"]
+    assert (proposed.pub_class, proposed.effective_date) == ("PAD", None)
+    assert "send comment" not in proposed.subject
+    assert rows["2025-0293R2"].pub_class == "ADR"
+    assert (rows["CF-2026-64"].issuer, rows["US-2026-25-02"].issuer) == ("CF", "US")
+    assert rows["US-2026-25-02"].holders == ["AVIATION PARTNERS BOEING", "BOEING"]
+    assert rows["2013-0020-CN"].subject.startswith("CANCELLED:")
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "message"),
+    [
+        ("ad-list", "other", "expected one ad-list table"),
+        ("Issued by", "Issuer", "unexpected header"),
+    ],
+)
+def test_tool_page_with_another_layout_is_refused(
+    tool_pages: list[str], old: str, new: str, message: str
+) -> None:
+    with pytest.raises(SourceFormatError, match=message):
+        parse_tool(tool_pages[0].replace(old, new))
+
+
+def test_empty_tool_page_is_refused(tool_pages: list[str]) -> None:
+    head = tool_pages[0].partition("</tr>")[0]
+    with pytest.raises(SourceFormatError, match="table is empty"):
+        parse_tool(head + "</tr></table></body></html>")

@@ -12,11 +12,11 @@ FastAPI serves server-rendered Jinja2 pages (`/`, `/terms`) next to the JSON API
 
 ## Users
 
-People who need the list of new and changed airworthiness directives (ADs) per aircraft type while EASA's Safety Publications Tool (ad.easa.europa.eu) is unavailable: continuing-airworthiness staff (CAMO), maintenance-software developers, and owners who want a machine-readable feed or a per-type alert in a feed reader. They are professionals who already know what an AD, a CAMO and a type designation are.
+People who need the list of new and changed airworthiness directives (ADs) per aircraft type: continuing-airworthiness staff (CAMO), maintenance-software developers, and owners who want a machine-readable feed or a per-type alert in a feed reader. They are professionals who already know what an AD, a CAMO and a type designation are.
 
 ## Product Purpose
 
-A free, unofficial JSON API and per-type Atom feeds over the AD metadata that EASA publishes on its interim page, its frozen archive page and its biweekly CSV lists. It saves people from reading a hand-kept HTML table. Success: a developer understands in one screen what it is, what it is not, how fresh the data is, and how to call it.
+A free, unofficial JSON API and per-type Atom feeds over the AD metadata that EASA publishes in its Safety Publications Tool (ad.easa.europa.eu). It saves people from reading an HTML list page by page. Success: a developer understands in one screen what it is, what it is not, how fresh the data is, and how to call it.
 
 ## Positioning
 

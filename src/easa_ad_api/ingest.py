@@ -15,12 +15,15 @@ from pathlib import Path
 import httpx
 
 from easa_ad_api import parsers, store
-from easa_ad_api.config import ARCHIVE_URL, INTERIM_URL, USER_AGENT
+from easa_ad_api.config import EASA_TOOL_URL, USER_AGENT
 from easa_ad_api.pdf import parse_header
 
 log = logging.getLogger(__name__)
 
 PDF_CLASSES = ("AD", "EAD", "ADR")
+
+# 50 pages of 20 rows is about a year of publications.
+TOOL_MAX_PAGES = 50
 
 
 class BlockedError(RuntimeError):
@@ -91,6 +94,60 @@ def _run(
         message=message,
     )
     return IngestResult(source, rows, new, changed, events, message)
+
+
+def _has_news(conn: sqlite3.Connection, records: list[parsers.Record]) -> bool:
+    """True when a list page holds an unknown publication or a changed tool row."""
+    for r in records:
+        if not conn.execute("SELECT 1 FROM source_record WHERE number=?", (r.number,)).fetchone():
+            return True
+        old = conn.execute(
+            "SELECT content_hash FROM source_record WHERE number=? AND source='tool'", (r.number,)
+        ).fetchone()
+        if old and old["content_hash"] != store.content_hash(r.as_json()):
+            return True
+    return False
+
+
+def fetch_tool(
+    conn: sqlite3.Connection,
+    fetcher: Fetcher,
+    raw_dir: Path | None = None,
+    *,
+    min_pages: int = 1,
+    now: str | None = None,
+) -> IngestResult:
+    """Read the tool's list from the newest page back to the first page without news.
+
+    All pages are read before anything is stored. A failure halfway must not leave a gap:
+    the next run would see a known first page and stop there.
+    """
+
+    def work(now: str) -> tuple[int, int, int, int, str]:
+        records: list[parsers.Record] = []
+        page = 0
+        news = True
+        while page < min_pages or (news and page < TOOL_MAX_PAGES):
+            page += 1
+            response = fetcher.get(EASA_TOOL_URL if page == 1 else f"{EASA_TOOL_URL}page-{page}")
+            save_raw(raw_dir, f"tool-{page}.html", response.content)
+            found = parsers.parse_tool(response.text)
+            news = _has_news(conn, found)
+            records.extend(found)
+        up = store.upsert_source_records(conn, "tool", records, now, full_snapshot=False)
+        conn.executemany(
+            "UPDATE reconciliation_gap SET resolved_at=? WHERE number=? AND resolved_at IS NULL",
+            [(now, r.number) for r in records],
+        )
+        conn.commit()
+        rb = store.rebuild(conn, now, source="tool", baseline=False)
+        note = f"{page} pages read"
+        if news and page >= TOOL_MAX_PAGES:
+            note += "; page limit reached, older new rows may be missing"
+            log.warning("tool: %s", note)
+        return up.rows, len(up.new), len(up.changed), rb.events, note
+
+    return _run(conn, "tool", EASA_TOOL_URL, work, now)
 
 
 def ingest_archive(conn: sqlite3.Connection, page: str, origin: str, now: str | None = None) -> IngestResult:
@@ -172,7 +229,7 @@ class PdfCandidate:
 def pdf_candidates(conn: sqlite3.Connection, *, include_archive: bool = False) -> list[PdfCandidate]:
     """EASA-issued ADs whose first official PDF has no extract yet (or a different URL).
 
-    By default only rows whose primary source is the interim page: new items.
+    By default only rows that the tool or the interim page listed: new items.
     """
     rows = conn.execute(
         f"""
@@ -191,7 +248,7 @@ def pdf_candidates(conn: sqlite3.Connection, *, include_archive: bool = False) -
         if row["number"] in picked or row["number"] in done:
             continue
         done.add(row["number"])
-        if not include_archive and row["primary_source"] != "interim":
+        if not include_archive and row["primary_source"] not in ("tool", "interim"):
             continue
         if row["document_url"] == row["url"]:
             continue
@@ -311,29 +368,3 @@ def save_raw(raw_dir: Path | None, name: str, body: bytes) -> None:
     if raw_dir is not None:
         raw_dir.mkdir(parents=True, exist_ok=True)
         (raw_dir / name).write_bytes(body)
-
-
-def fetch_archive(conn: sqlite3.Connection, fetcher: Fetcher, raw_dir: Path | None = None) -> IngestResult:
-    response = fetcher.get(ARCHIVE_URL)
-    save_raw(raw_dir, "archive.html", response.content)
-    return ingest_archive(conn, response.text, ARCHIVE_URL)
-
-
-def fetch_interim(conn: sqlite3.Connection, fetcher: Fetcher, raw_dir: Path | None = None) -> IngestResult:
-    response = fetcher.get(INTERIM_URL)
-    save_raw(raw_dir, "interim.html", response.content)
-    return ingest_interim(conn, response.text, INTERIM_URL)
-
-
-def next_csv_period(conn: sqlite3.Connection) -> sqlite3.Row | None:
-    return conn.execute(
-        "SELECT * FROM csv_period WHERE ingested_at IS NULL AND csv_url != '' ORDER BY period DESC LIMIT 1"
-    ).fetchone()
-
-
-def fetch_csv(
-    conn: sqlite3.Connection, fetcher: Fetcher, period: int, url: str, raw_dir: Path | None = None
-) -> IngestResult:
-    blob = fetcher.get(url).content
-    save_raw(raw_dir, f"biweekly-{period}.zip", blob)
-    return ingest_csv(conn, blob, period, url)

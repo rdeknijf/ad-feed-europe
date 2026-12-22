@@ -22,8 +22,7 @@ services:
     networks:
       - proxy
 
-  # Polls EASA: interim page every 30 minutes (plus new EASA AD PDFs), archive weekly,
-  # each new biweekly CSV once.
+  # Polls EASA's Safety Publications Tool every 30 minutes, plus new EASA AD PDFs.
   worker:
     build: .
     container_name: easa-ad-worker

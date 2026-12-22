@@ -5,7 +5,7 @@
   <div class="wrap mast-grid">
     <div>
       <h1 class="title">{{ title }} <span>Airworthiness directives as JSON and Atom</span></h1>
-      <p class="hook">A free JSON API and per-type Atom feeds over the AD list that EASA publishes. You need no key and no account. In November 2026 EASA's own Safety Publications Tool was offline.</p>
+      <p class="hook">A free JSON API and per-type Atom feeds over the AD list that EASA publishes. You need no key and no account.</p>
       <div class="streamer" role="note">
         <p>Not a compliance source <small>Always confirm against the official EASA publication.</small></p>
       </div>
@@ -22,16 +22,12 @@
     <aside class="placard{% if status.stale %} is-stale{% endif %}" aria-labelledby="sync-h">
       <h2 id="sync-h"><span>Last sync</span> <span class="lamp">{% if status.stale %}Stale{% else %}Current{% endif %}</span></h2>
       <dl>
-        <dt>Interim page</dt>
-        <dd>{{ status.sources.interim.last_successful_sync | when }}</dd>
-        <dt>AD archive</dt>
-        <dd>{{ status.sources.archive.last_successful_sync | when }}</dd>
-        <dt>Two-weekly CSV</dt>
-        <dd>{{ status.sources.csv.last_successful_sync | when }}</dd>
+        <dt>EASA tool</dt>
+        <dd>{{ status.sources.tool.last_successful_sync | when }}</dd>
         <dt>PDF headers</dt>
         <dd>{{ status.sources.pdfs.last_successful_sync | when }}</dd>
       </dl>
-      <p>The data counts as stale when no interim sync succeeds for {{ stale_hours | round(1) | replace(".0", "") }} hours. This server holds {{ "{:,}".format(counts.publications) }} publications. <a href="/v1/status">Full status</a></p>
+      <p>The data counts as stale when no sync of the tool succeeds for {{ stale_hours | round(1) | replace(".0", "") }} hours. This server holds {{ "{:,}".format(counts.publications) }} publications. <a href="/v1/status">Full status</a></p>
     </aside>
       <div class="call">
         <p class="call-label">Call it</p>
@@ -78,8 +74,8 @@
     <div class="guards">
       <div><h3>Not EASA</h3><p>An unofficial mirror of data that EASA publishes. Not affiliated with or endorsed by EASA.</p></div>
       <div><h3>Not for compliance</h3><p>The service does not judge whether an AD applies, and it does not match serial or part numbers. Always confirm against the official EASA publication.</p></div>
-      <div><h3>Not always current</h3><p>This server reads the interim page every 30 minutes. Each JSON response gives the last interim sync time and sets a stale flag when no interim sync has succeeded for {{ stale_hours | round(1) | replace(".0", "") }} hours.</p></div>
-      <div><h3>Not a copy of the PDFs</h3><p>Every record links to the EASA page that lists it, and to EASA's own document where EASA lists one. From each PDF header the server publishes only the dates, the supersedure and revision references, the foreign AD reference and the start of the applicability text (at most 300 characters).</p></div>
+      <div><h3>Not always current</h3><p>This server reads EASA's tool every 30 minutes. Each JSON response gives the last sync time and sets a stale flag when no sync has succeeded for {{ stale_hours | round(1) | replace(".0", "") }} hours.</p></div>
+      <div><h3>Not a copy of the PDFs</h3><p>Every record links to EASA's tool, and to EASA's own document where EASA lists one. From each PDF header the server publishes only the dates, the supersedure and revision references, the foreign AD reference and the start of the applicability text (at most 300 characters).</p></div>
     </div>
   </div>
 </section>
@@ -87,7 +83,7 @@
 <section class="bay" aria-labelledby="endpoints-h">
   <div class="wrap">
     <h2 id="endpoints-h">Endpoints</h2>
-    <p class="lede">Every JSON response carries a <code>meta</code> block with the notice, the last interim sync time and the stale flag. Atom feeds carry the notice and the stale warning. The <a href="/docs">OpenAPI documentation</a> lists every parameter.</p>
+    <p class="lede">Every JSON response carries a <code>meta</code> block with the notice, the last sync time and the stale flag. Atom feeds carry the notice and the stale warning. The <a href="/docs">OpenAPI documentation</a> lists every parameter.</p>
     <div class="endpoints">
       <div><code><b>GET</b>/v1/ads/{number}</code><p>One publication with types, links to the official documents, supersedure chain and status.</p></div>
       <div><code><b>GET</b>/v1/ads<wbr>?type=<wbr>&amp;holder=<wbr>&amp;class=<wbr>&amp;issuer=<wbr>&amp;status=</code><p>Search by these parameters, or by subject text and issue or effective date.</p></div>
@@ -104,7 +100,7 @@
 <section class="bay" aria-labelledby="match-h">
   <div class="wrap">
     <h2 id="match-h">How type matching works</h2>
-    <p class="lede">A type query matches the type and model names exactly as EASA lists them, without regard to case. The interim page gives a clean list per holder. The archive gives one line of names joined by "/", and some model names contain "/", so the split of archive rows is a guess and is marked <code>parse_confidence: low</code>. Use <code>match=contains</code> to search the type text as EASA published it.</p>
+    <p class="lede">A type query matches the type and model names exactly as EASA lists them, without regard to case. Publications from October 2026 on have a clean list per holder. Most older rows come from an archive list that EASA published as one line of names joined by "/". Some model names contain "/", so the split of those rows is a guess and is marked <code>parse_confidence: low</code>. Use <code>match=contains</code> to search the type text as EASA published it.</p>
 <pre>curl '{{ example_url }}?status=active'
 curl '{{ base }}/v1/ads?type=CFM56-7B&amp;match=contains&amp;class=EAD'</pre>
     <p class="lede">The status "active" means only that EASA's published data shows no supersedure, cancellation, withdrawal or revision for the AD. Whether it applies to an aircraft, or is in force, comes from the official EASA document.</p>
